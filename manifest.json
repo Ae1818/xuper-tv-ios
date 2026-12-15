@@ -1,0 +1,16 @@
+{
+  "name": "Xuper TV",
+  "short_name": "Xuper TV",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0A0C12",
+  "theme_color": "#0A0C12",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3163/3163478.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
