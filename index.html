@@ -21,8 +21,6 @@
       --accent-hover: #be123c;
       --text: #f8fafc;
       --muted: #94a3b8;
-      --ok: #22c55e;
-      --warn: #f59e0b;
     }
 
     * {
@@ -383,28 +381,33 @@
 
   <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal">
-      <h2>Cargar Lista M3U / M3U8 / MPD</h2>
+      <h2>Cargar Lista Completa (M3U / M3U8 / MPD / RAW)</h2>
       <div class="hint">
-        Pega una URL directa de lista (por ejemplo <code>raw.githubusercontent.com</code>), sube un archivo o pega contenido <code>#EXTM3U</code>.
-        Para canales MPD con ClearKey puedes usar líneas como <code>#KODIPROP:inputstream.adaptive.license_key=KID:KEY</code> o <code>#EXTHTTP:{"clearkey":"KID:KEY"}</code>.
+        Pega la URL raw de tu lista (por ejemplo tu enlace <code>raw.githubusercontent.com</code>) y pulsa <strong>Descargar y guardar</strong>, o pega todo el texto de tu lista abajo y pulsa <strong>Guardar lista</strong>.
       </div>
 
       <input
         type="url"
         id="m3uUrlInput"
         class="field"
+        value="https://raw.githubusercontent.com/Ae1818/nuevo.m3u/refs/heads/main/README.md"
         placeholder="https://raw.githubusercontent.com/usuario/repo/main/lista.m3u"
       />
-      <button class="btn btn-secondary" id="loadUrlBtn" style="width:100%; margin-bottom:12px;">
-        Descargar desde URL
-      </button>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <button class="btn btn-secondary" id="loadUrlBtn" style="flex:1;">
+          Descargar URL
+        </button>
+        <button class="btn" id="fetchAndSaveBtn" style="flex:1;">
+          Descargar y guardar
+        </button>
+      </div>
 
-      <input type="file" id="m3uFileInput" class="field" accept=".m3u,.m3u8,.txt" />
+      <input type="file" id="m3uFileInput" class="field" accept=".m3u,.m3u8,.txt,.md" />
 
       <textarea
         id="m3uTextInput"
         class="field"
-        placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-logo=&quot;&quot; group-title=&quot;Deportes&quot;,Canal Ejemplo&#10;https://ejemplo.com/stream.m3u8"
+        placeholder="Pega aquí toda tu lista completa de una sola vez..."
       ></textarea>
 
       <div class="modal-actions">
@@ -416,8 +419,8 @@
   </div>
 
   <script>
-    const STORAGE_CHANNELS_KEY = "xuper_tv_channels_v1";
-    const STORAGE_FAVS_KEY = "xuper_tv_favs_v1";
+    const STORAGE_CHANNELS_KEY = "xuper_tv_channels_v2";
+    const STORAGE_FAVS_KEY = "xuper_tv_favs_v2";
 
     const DEFAULT_CHANNELS = [
       {
@@ -426,14 +429,6 @@
         group: "Deportes",
         logo: "",
         url: "https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8",
-        clearKey: null
-      },
-      {
-        id: "tears-hls",
-        name: "Tears of Steel HD (HLS)",
-        group: "Cine",
-        logo: "",
-        url: "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
         clearKey: null
       },
       {
@@ -468,6 +463,7 @@
     const closeModalBtn = document.getElementById("closeModalBtn");
     const saveM3uBtn = document.getElementById("saveM3uBtn");
     const loadUrlBtn = document.getElementById("loadUrlBtn");
+    const fetchAndSaveBtn = document.getElementById("fetchAndSaveBtn");
     const resetDefaultBtn = document.getElementById("resetDefaultBtn");
     const m3uUrlInput = document.getElementById("m3uUrlInput");
     const m3uFileInput = document.getElementById("m3uFileInput");
@@ -510,36 +506,9 @@
       renderChannels();
     }
 
-    function parseClearKey(rawValue) {
-      if (!rawValue || typeof rawValue !== "string") return null;
-      const clean = rawValue.trim();
-
-      // Formato KID:KEY en hex o base64
-      if (clean.includes(":")) {
-        const [rawKid, rawKey] = clean.split(":");
-        const kid = toHexIfNeeded(rawKid.trim());
-        const key = toHexIfNeeded(rawKey.trim());
-        if (kid && key) return { kid, key };
-      }
-
-      // Formato JSON {"kid":"key"}
-      if (clean.startsWith("{")) {
-        try {
-          const obj = JSON.parse(clean);
-          const firstKey = Object.keys(obj)[0];
-          if (firstKey) {
-            return {
-              kid: toHexIfNeeded(firstKey),
-              key: toHexIfNeeded(String(obj[firstKey]))
-            };
-          }
-        } catch {}
-      }
-      return null;
-    }
-
     function toHexIfNeeded(val) {
-      const noDashes = val.replace(/-/g, "").trim();
+      if (!val) return null;
+      const noDashes = String(val).replace(/-/g, "").trim();
       if (/^[0-9a-fA-F]{32}$/.test(noDashes)) {
         return noDashes.toLowerCase();
       }
@@ -556,18 +525,60 @@
       }
     }
 
-    function parseM3U(content) {
-      const lines = content
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0);
+    function parseClearKey(rawValue) {
+      if (!rawValue || typeof rawValue !== "string") return null;
+      const clean = rawValue.trim();
 
+      if (clean.includes(":")) {
+        const [rawKid, rawKey] = clean.split(":");
+        const kid = toHexIfNeeded(rawKid.trim());
+        const key = toHexIfNeeded(rawKey.trim());
+        if (kid && key) return { kid, key };
+      }
+
+      if (clean.startsWith("{")) {
+        try {
+          const obj = JSON.parse(clean);
+          const firstKey = Object.keys(obj)[0];
+          if (firstKey) {
+            return {
+              kid: toHexIfNeeded(firstKey),
+              key: toHexIfNeeded(String(obj[firstKey]))
+            };
+          }
+        } catch {}
+      }
+      return null;
+    }
+
+    function isStreamUrl(url) {
+      const clean = url.replace(/[<>)\],."'`]+$/, "");
+      if (!/^https?:\/\//i.test(clean)) return false;
+      const lower = clean.toLowerCase();
+      return (
+        lower.includes(".m3u8") ||
+        lower.includes(".mpd") ||
+        lower.includes(".mp4") ||
+        lower.includes("/hls/") ||
+        lower.includes("/dash/") ||
+        lower.includes("manifest") ||
+        lower.includes("playlist") ||
+        lower.includes("stream")
+      );
+    }
+
+    function parseAnyPlaylistText(content) {
+      const lines = content.split(/\r?\n/);
       const parsed = [];
+
       let currentMeta = null;
       let pendingClearKey = null;
+      let lastHeading = "";
 
       for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+        const rawLine = lines[i];
+        const line = rawLine.trim();
+        if (!line) continue;
 
         if (line.startsWith("#EXTINF:")) {
           const logoMatch = line.match(/tvg-logo=["']([^"']*)["']/i);
@@ -587,8 +598,11 @@
 
         if (line.startsWith("#KODIPROP:") && line.toLowerCase().includes("license_key")) {
           const val = line.split("=").slice(1).join("=");
-          pendingClearKey = parseClearKey(val);
-          if (currentMeta && pendingClearKey) currentMeta.clearKey = pendingClearKey;
+          const ck = parseClearKey(val);
+          if (ck) {
+            pendingClearKey = ck;
+            if (currentMeta) currentMeta.clearKey = ck;
+          }
           continue;
         }
 
@@ -596,40 +610,68 @@
           const jsonPart = line.replace(/^#EXTHTTP:/i, "").trim();
           try {
             const obj = JSON.parse(jsonPart);
-            if (obj.clearkey) {
-              pendingClearKey = parseClearKey(obj.clearkey);
-              if (currentMeta && pendingClearKey) currentMeta.clearKey = pendingClearKey;
+            const ck = parseClearKey(obj.clearkey || "");
+            if (ck) {
+              pendingClearKey = ck;
+              if (currentMeta) currentMeta.clearKey = ck;
             }
           } catch {}
           continue;
         }
 
-        if (line.startsWith("#")) {
+        const keyInlineMatch = line.match(/(?:clearkey|key|kid:key)[:=]\s*([0-9a-fA-F-]{32,36}:[0-9a-fA-F]{32}|[A-Za-z0-9+/=_-]{20,}:[A-Za-z0-9+/=_-]{20,})/i);
+        if (keyInlineMatch) {
+          const ck = parseClearKey(keyInlineMatch[1]);
+          if (ck) {
+            pendingClearKey = ck;
+            if (currentMeta) currentMeta.clearKey = ck;
+          }
+        }
+
+        const urlMatches = line.match(/https?:\/\/[^\s"'<>)\],`]+/gi);
+        if (urlMatches && urlMatches.length) {
+          for (const rawUrl of urlMatches) {
+            const cleanUrl = rawUrl.replace(/[.,;]+$/, "");
+            if (!isStreamUrl(cleanUrl)) continue;
+
+            const ckFromUrl = cleanUrl.match(/[?&](?:ck|clearkey)=([^&]+)/i);
+            const clearKey =
+              (currentMeta && currentMeta.clearKey) ||
+              pendingClearKey ||
+              (ckFromUrl ? parseClearKey(decodeURIComponent(ckFromUrl[1])) : null);
+
+            const finalUrl = cleanUrl.replace(/([?&])(?:ck|clearkey)=[^&]+(&|$)/i, (m, p1, p2) =>
+              p2 ? p1 : ""
+            );
+
+            const labelFromLine = line
+              .replace(rawUrl, "")
+              .replace(/^[-*#>\s]+/, "")
+              .replace(/[:|-]+$/, "")
+              .trim();
+
+            const channelName =
+              (currentMeta && currentMeta.name) ||
+              labelFromLine ||
+              lastHeading ||
+              `Canal ${parsed.length + 1}`;
+
+            parsed.push({
+              id: `ch_${parsed.length}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: channelName,
+              group: currentMeta ? currentMeta.group : "Lista cargada",
+              logo: currentMeta ? currentMeta.logo : "",
+              url: finalUrl,
+              clearKey
+            });
+          }
+          currentMeta = null;
+          pendingClearKey = null;
           continue;
         }
 
-        if (/^https?:\/\//i.test(line)) {
-          const ckFromUrl = line.match(/[?&](?:ck|clearkey)=([^&]+)/i);
-          const clearKey =
-            (currentMeta && currentMeta.clearKey) ||
-            pendingClearKey ||
-            (ckFromUrl ? parseClearKey(decodeURIComponent(ckFromUrl[1])) : null);
-
-          const cleanUrl = line.replace(/([?&])(?:ck|clearkey)=[^&]+(&|$)/i, (m, p1, p2) =>
-            p2 ? p1 : ""
-          );
-
-          parsed.push({
-            id: `ch_${i}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            name: currentMeta ? currentMeta.name : `Canal ${parsed.length + 1}`,
-            group: currentMeta ? currentMeta.group : "General",
-            logo: currentMeta ? currentMeta.logo : "",
-            url: cleanUrl,
-            clearKey
-          });
-
-          currentMeta = null;
-          pendingClearKey = null;
+        if (!line.startsWith("#")) {
+          lastHeading = line.replace(/^#+\s*|\*\*|__/g, "").trim();
         }
       }
 
@@ -658,7 +700,7 @@
       nowTitleEl.textContent = channel.name;
 
       const lowerUrl = channel.url.toLowerCase();
-      const isDash = lowerUrl.includes(".mpd");
+      const isDash = lowerUrl.includes(".mpd") || lowerUrl.includes("/dash/");
 
       if (isDash) {
         nowFormatEl.textContent = channel.clearKey ? "DASH + CLEARKEY" : "DASH .MPD";
@@ -804,7 +846,8 @@
         nameEl.textContent = ch.name;
 
         const metaEl = document.createElement("div");
-        const fmt = ch.url.toLowerCase().includes(".mpd")
+        const lower = ch.url.toLowerCase();
+        const fmt = lower.includes(".mpd") || lower.includes("/dash/")
           ? ch.clearKey
             ? "DASH • ClearKey"
             : "DASH .mpd"
@@ -830,6 +873,49 @@
       });
     }
 
+    function applyPlaylistText(rawText) {
+      const parsed = parseAnyPlaylistText(rawText);
+      if (!parsed.length) {
+        nowStatusEl.textContent = "No se detectaron canales (.m3u8 / .mpd / streams) en la lista.";
+        return false;
+      }
+      saveChannels(parsed);
+      activeCategory = "Todos";
+      renderCategories();
+      renderChannels();
+      modalBackdropEl.classList.remove("open");
+      nowStatusEl.textContent = `Lista guardada: ${parsed.length} canales cargados.`;
+      return true;
+    }
+
+    async function downloadPlaylistFromUrl(autoSave) {
+      const url = m3uUrlInput.value.trim();
+      if (!url) return;
+
+      const btn = autoSave ? fetchAndSaveBtn : loadUrlBtn;
+      const prevText = btn.textContent;
+      btn.textContent = "Cargando...";
+
+      try {
+        const cacheBustUrl = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+        const res = await fetch(cacheBustUrl);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const text = await res.text();
+        m3uTextInput.value = text;
+
+        if (autoSave) {
+          applyPlaylistText(text);
+        } else {
+          nowStatusEl.textContent = "Lista descargada en el cuadro. Toca 'Guardar lista'.";
+        }
+      } catch (err) {
+        nowStatusEl.textContent =
+          "No se pudo descargar la URL. Abre el enlace raw, copia todo el texto y pégalo abajo.";
+      } finally {
+        btn.textContent = prevText;
+      }
+    }
+
     openModalBtn.addEventListener("click", () => {
       modalBackdropEl.classList.add("open");
     });
@@ -844,55 +930,36 @@
       }
     });
 
-    loadUrlBtn.addEventListener("click", async () => {
-      const url = m3uUrlInput.value.trim();
-      if (!url) return;
-      loadUrlBtn.textContent = "Descargando...";
-      try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const text = await res.text();
-        m3uTextInput.value = text;
-        nowStatusEl.textContent = "Lista descargada. Pulsa 'Guardar lista'.";
-      } catch (err) {
-        nowStatusEl.textContent = "No se pudo descargar la URL (revisa CORS o pega el texto directo).";
-      } finally {
-        loadUrlBtn.textContent = "Descargar desde URL";
-      }
-    });
+    loadUrlBtn.addEventListener("click", () => downloadPlaylistFromUrl(false));
+    fetchAndSaveBtn.addEventListener("click", () => downloadPlaylistFromUrl(true));
 
     m3uFileInput.addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        m3uTextInput.value = String(reader.result || "");
+        const text = String(reader.result || "");
+        m3uTextInput.value = text;
       };
       reader.readAsText(file);
     });
 
     saveM3uBtn.addEventListener("click", () => {
       const rawText = m3uTextInput.value.trim();
-      if (!rawText) return;
-      const parsed = parseM3U(rawText);
-      if (!parsed.length) {
-        nowStatusEl.textContent = "No se encontraron enlaces válidos en la lista.";
+      if (!rawText) {
+        nowStatusEl.textContent = "Pega tu lista o usa 'Descargar y guardar' primero.";
         return;
       }
-      saveChannels(parsed);
-      renderCategories();
-      renderChannels();
-      modalBackdropEl.classList.remove("open");
-      nowStatusEl.textContent = `Se cargaron ${parsed.length} canales.`;
+      applyPlaylistText(rawText);
     });
 
     resetDefaultBtn.addEventListener("click", () => {
       saveChannels([...DEFAULT_CHANNELS]);
       m3uTextInput.value = "";
-      m3uUrlInput.value = "";
       renderCategories();
       renderChannels();
       modalBackdropEl.classList.remove("open");
+      nowStatusEl.textContent = "Lista demo restaurada.";
     });
 
     searchInputEl.addEventListener("input", (e) => {
